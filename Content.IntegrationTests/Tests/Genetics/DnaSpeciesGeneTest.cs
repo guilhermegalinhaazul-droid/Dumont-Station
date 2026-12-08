@@ -258,4 +258,138 @@ public sealed class DnaSpeciesGeneTest
 
         await pair.CleanReturnAsync();
     }
+
+    [Test]
+    public async Task BlockInjectorSwapsSpeciesFormsBothWays()
+    {
+        await using var pair = await PoolManager.GetServerClient(new PoolSettings { Connected = true });
+        var server = pair.Server;
+        var entMan = server.EntMan;
+        var dna = server.System<DnaModifierSystem>();
+        var dnaClient = server.System<DnaClientSystem>();
+        var doAfter = server.System<SharedDoAfterSystem>();
+        var map = await pair.CreateTestMap();
+
+        EntityUid humanDonor = default;
+        EntityUid monkeyDonor = default;
+        EntityUid console = default;
+        EntityUid blockInjector = default;
+        EntityUid promotedMonkey = default;
+        EntityUid demotedHuman = default;
+        var humansBefore = 0;
+        var monkeysBefore = 0;
+        var speciesOrder = 0;
+
+        void StartInjection(EntityUid injector, EntityUid user, EntityUid target)
+        {
+            var ev = new DnaInjectorDoAfterEvent();
+            var args = new DoAfterArgs(entMan, user, TimeSpan.Zero, ev, injector, target: target, used: injector)
+            {
+                DistanceThreshold = null
+            };
+            Assert.That(doAfter.TryStartDoAfter(args), Is.True, "the injection do-after should start");
+        }
+
+        static int CountPrototype(IEntityManager entityManager, string prototypeId)
+        {
+            var count = 0;
+            var query = entityManager.EntityQueryEnumerator<MetaDataComponent>();
+            while (query.MoveNext(out _, out var meta))
+            {
+                if (meta.EntityPrototype?.ID == prototypeId)
+                    count++;
+            }
+
+            return count;
+        }
+
+        EntityUid FindSingleInjector(IEntityManager entityManager)
+        {
+            var query = entityManager.EntityQueryEnumerator<DnaModifierInjectorComponent>();
+            EntityUid found = default;
+            var count = 0;
+            while (query.MoveNext(out var uid, out var injector))
+            {
+                found = uid;
+                count++;
+                Assert.That(injector.TransferSpecies, Is.True,
+                    "a Species block injector must be allowed to transfer the Species gene");
+            }
+
+            Assert.That(count, Is.EqualTo(1), "the console must create exactly one injector per press");
+            return found;
+        }
+
+        await server.WaitAssertion(() =>
+        {
+            humanDonor = entMan.Spawn("MobHuman", map.MapCoords.Offset(new Vector2(-4f, 0f)));
+            monkeyDonor = entMan.Spawn("MobMonkey", map.MapCoords.Offset(new Vector2(-2f, 0f)));
+
+            var humanProfile = dna.CreateGeneticSample(humanDonor);
+            var monkeyProfile = dna.CreateGeneticSample(monkeyDonor);
+            Assert.That(humanProfile?.Info, Is.Not.Null);
+            Assert.That(monkeyProfile?.Info, Is.Not.Null);
+
+            var humanSpecies = humanProfile!.Info!.Single(g => g.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene);
+            var monkeySpecies = monkeyProfile!.Info!.Single(g => g.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene);
+            Assert.Multiple(() =>
+            {
+                Assert.That(humanSpecies.Active, Is.True, "the human donor's Species block is active");
+                Assert.That(monkeySpecies.Active, Is.False, "the monkey donor's Species block is inactive");
+            });
+            speciesOrder = humanSpecies.Order;
+
+            console = entMan.Spawn("DnaModifierConsole", map.MapCoords);
+            var consoleComp = entMan.GetComponent<DnaModifierConsoleComponent>(console);
+            var client = entMan.GetComponent<DnaClientComponent>(console);
+            consoleComp.GeneticScanner = humanDonor;
+            consoleComp.LastInjectorTime = server.ResolveDependency<IGameTiming>().CurTime - consoleComp.InjectorCooldown;
+            entMan.GetComponent<ApcPowerReceiverComponent>(console).Powered = true;
+            Assert.That(dnaClient.TryAddToBuffer((console, client), 1, humanProfile), Is.True);
+            Assert.That(dnaClient.TryAddToBuffer((console, client), 2, monkeyProfile), Is.True);
+
+            // Species block from an active (humanoid) donor promotes an animal.
+            entMan.EventBus.RaiseLocalEvent(console,
+                new DnaModifierInjectBlockEvent(entMan.GetNetEntity(console), 1, speciesOrder));
+            blockInjector = FindSingleInjector(entMan);
+            promotedMonkey = entMan.Spawn("MobMonkey", map.MapCoords.Offset(new Vector2(2f, 0f)));
+            StartInjection(blockInjector, humanDonor, promotedMonkey);
+            humansBefore = CountPrototype(entMan, "MobHuman");
+        });
+
+        await server.WaitRunTicks(5);
+
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(entMan.EntityExists(promotedMonkey), Is.False,
+                "the promoted animal must be replaced by its humanoid form");
+            Assert.That(CountPrototype(entMan, "MobHuman"), Is.EqualTo(humansBefore + 1),
+                "an active Species block must promote the animal to MobHuman");
+
+            // Species block from an inactive (animal) donor demotes a humanoid.
+            var consoleComp = entMan.GetComponent<DnaModifierConsoleComponent>(console);
+            consoleComp.LastInjectorTime = server.ResolveDependency<IGameTiming>().CurTime - consoleComp.InjectorCooldown;
+            entMan.GetComponent<ApcPowerReceiverComponent>(console).Powered = true;
+            entMan.EventBus.RaiseLocalEvent(console,
+                new DnaModifierInjectBlockEvent(entMan.GetNetEntity(console), 2, speciesOrder));
+            blockInjector = FindSingleInjector(entMan);
+
+            demotedHuman = entMan.Spawn("MobHuman", map.MapCoords.Offset(new Vector2(4f, 0f)));
+            StartInjection(blockInjector, humanDonor, demotedHuman);
+
+            monkeysBefore = CountPrototype(entMan, "MobMonkey");
+        });
+
+        await server.WaitRunTicks(5);
+
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(CountPrototype(entMan, "MobMonkey"), Is.EqualTo(monkeysBefore + 1),
+                "an inactive Species block must demote the humanoid to its animal form");
+            Assert.That(entMan.GetComponent<MetaDataComponent>(demotedHuman).EntityPaused, Is.True,
+                "the demoted humanoid form must be stored paused");
+        });
+
+        await pair.CleanReturnAsync();
+    }
 }

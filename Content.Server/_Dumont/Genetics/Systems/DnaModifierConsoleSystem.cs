@@ -707,13 +707,19 @@ namespace Content.Server.Genetics.System
             // A block injector is an explicit request to apply that gene. Some
             // saved buffers contain the gene as discovered but inactive, so
             // copying the entry verbatim would inject an inert component.
+            // Species is the exception: its active flag selects the form
+            // (upper/humanoid versus lowest/animal), so it must be preserved
+            // instead of forced on, otherwise the block could only ever
+            // promote and injecting an animal's block would do nothing.
             var singleBlock = (EnzymesPrototypeInfo) targetBlock.Clone();
-            singleBlock.Active = true;
+            var transferSpecies = targetBlock.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene;
+            if (!transferSpecies)
+                singleBlock.Active = true;
+
             var singleBlockInfo = new List<EnzymesPrototypeInfo> { singleBlock };
             // Species is the only block allowed to change the subject's form.
             // Filling any other block (Poder, disease, recipe...) must not drag
             // the donor's active Species gene along.
-            var transferSpecies = targetBlock.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene;
             _dnaModifier.OnFillingInjector(_entManager.SpawnEntity(Injector, Transform(clientEntity).Coordinates),
                 null, singleBlockInfo, transferSpecies: transferSpecies);
 

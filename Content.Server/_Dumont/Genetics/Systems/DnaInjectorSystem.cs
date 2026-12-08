@@ -118,6 +118,7 @@ public sealed partial class DnaModifierSystem
             }
         }
 
+        EnzymesPrototypeInfo? transferredSpecies = null;
         if (ent.Comp.EnzymesPrototypes != null)
         {
             foreach (var incoming in ent.Comp.EnzymesPrototypes)
@@ -137,8 +138,13 @@ public sealed partial class DnaModifierSystem
                 // combination system unlocks them. They must not be filtered
                 // out here, otherwise the injector silently does nothing.
                 var existing = dnaModifier.EnzymesPrototypes?.FirstOrDefault(g => g.EnzymesPrototypeId == incoming.EnzymesPrototypeId);
-                if (existing != null)
-                    existing.Active = incoming.Active;
+                if (existing == null)
+                    continue;
+
+                existing.Active = incoming.Active;
+
+                if (incoming.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene)
+                    transferredSpecies = incoming;
             }
         }
 
@@ -150,8 +156,27 @@ public sealed partial class DnaModifierSystem
         // the same tick they were created.
         Timer.Spawn(0, () =>
         {
-            if (Exists(target))
-                ChangeDna(target);
+            if (!Exists(target))
+                return;
+
+            // The Species gene is not an ordinary trait: its active flag picks
+            // between the upper and lowest forms. Route it through the explicit
+            // sample path so both promotion and demotion actually swap the
+            // entity. Without this the generic refresh only restores animals
+            // that this gene created in the first place.
+            if (transferredSpecies != null)
+            {
+                if (!TryComp<DnaModifierComponent>(target, out var currentDna))
+                    return;
+
+                ChangeDna((target, currentDna), new EnzymeInfo
+                {
+                    Info = new List<EnzymesPrototypeInfo> { transferredSpecies }
+                });
+                return;
+            }
+
+            ChangeDna(target);
         });
 
         _audio.PlayPvs(ent.Comp.InjectSound, target);
