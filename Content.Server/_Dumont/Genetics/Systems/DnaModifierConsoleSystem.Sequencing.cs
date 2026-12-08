@@ -70,6 +70,7 @@ public sealed partial class DnaModifierConsoleSystem
     {
         SubscribeLocalEvent<DnaModifierConsoleComponent, GeneticSelectMessage>(OnSelectGene);
         SubscribeLocalEvent<DnaModifierConsoleComponent, GeneticToggleMessage>(OnToggleGene);
+        SubscribeLocalEvent<DnaModifierConsoleComponent, GeneticRevealAllMessage>(OnRevealAllGenes);
         SubscribeLocalEvent<DnaModifierConsoleComponent, GeneticSubmitMessage>(OnSubmitSequence);
         SubscribeLocalEvent<DnaModifierConsoleComponent, GeneticAppearanceMessage>(OnSelectAppearance);
         SubscribeLocalEvent<DnaModifierConsoleComponent, GeneticAppearanceGroupMessage>(OnSelectAppearanceGroup);
@@ -326,6 +327,34 @@ public sealed partial class DnaModifierConsoleSystem
         if (!wasActive && _dnaModifier.IsGeneActive(subject, gene))
             ApplySequenceDamage(subject.Owner, 0, 1);
         UpdateUserInterface(uid, component);
+    }
+
+    private void OnRevealAllGenes(EntityUid uid, DnaModifierConsoleComponent component, GeneticRevealAllMessage args)
+    {
+        if (!TrySubject(uid, component, out var subject))
+            return;
+
+        // Temporary testing control: reveal and activate ordinary genes only.
+        // Recipe results must remain hidden until their ingredients are
+        // combined, even when this testing control is used.
+        foreach (var gene in subject.Comp.EnzymesPrototypes ?? new())
+        {
+            if (gene.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene ||
+                IsRecipeResult(gene.EnzymesPrototypeId))
+                continue;
+
+            _discoveredGenes.Add(gene.EnzymesPrototypeId);
+        }
+
+        UpdateUserInterface(uid, component);
+        Timer.Spawn(0, () =>
+        {
+            if (!Exists(subject.Owner))
+                return;
+
+            _dnaModifier.ActivateAllGenes(subject);
+            UpdateUserInterface(uid, component);
+        });
     }
 
     private void OnSubmitSequence(EntityUid uid, DnaModifierConsoleComponent component, GeneticSubmitMessage args)

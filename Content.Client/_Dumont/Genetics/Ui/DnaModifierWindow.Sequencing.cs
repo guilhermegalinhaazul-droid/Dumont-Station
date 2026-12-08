@@ -34,6 +34,7 @@ public sealed partial class DnaModifierWindow
     [Dependency] private readonly IResourceCache _resourceCache = default!;
     private readonly BoxContainer _uniqueGenes = new() { Orientation = BoxContainer.LayoutOrientation.Vertical };
     private readonly BoxContainer _structuralGenes = new() { Orientation = BoxContainer.LayoutOrientation.Vertical };
+    private readonly BoxContainer _geneTools = new() { Orientation = BoxContainer.LayoutOrientation.Horizontal };
     // Keep the EU controls aligned with the panel's default left margin.
     private readonly BoxContainer _appearanceEditor = new()
     {
@@ -170,6 +171,15 @@ public sealed partial class DnaModifierWindow
         UiContainer.AddChild(_appearanceEditor);
         UiContainer.AddChild(_appearancePuzzle);
         SeContainer.Orientation = BoxContainer.LayoutOrientation.Vertical;
+        var revealAll = new Button
+        {
+            Text = "ATIVAR TODOS OS GENES (TESTE)",
+            ToolTip = "Revela todos os genes e ativa todos os blocos no corpo escaneado.",
+            MinWidth = 220
+        };
+        revealAll.OnPressed += _ => OnGeneticMessage?.Invoke(new GeneticRevealAllMessage());
+        _geneTools.AddChild(revealAll);
+        SeContainer.AddChild(_geneTools);
         SeContainer.AddChild(_structuralGenes);
         SeContainer.AddChild(_structuralPuzzle);
     }
@@ -177,6 +187,7 @@ public sealed partial class DnaModifierWindow
     private void UpdateSequencingUi(DnaModifierBoundUserInterfaceState state)
     {
         _lastSequencingState = state;
+        _geneTools.Visible = !state.Portable;
         _appearanceEditor.Visible = true;
         UiPanel.Visible = state.AppearanceFields.Count > 0;
         SePanel.Visible = state.Genes.Count > 0;
