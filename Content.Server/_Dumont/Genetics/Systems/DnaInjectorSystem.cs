@@ -48,10 +48,10 @@ public sealed partial class DnaModifierSystem
         comp.UniqueIdentifierField = uniqueIdentifierField;
         comp.UniqueIdentifierFields = uniqueIdentifierFields?.ToList();
         // Ordinary gene samples must never carry the synthetic species gene:
-        // the donor's Species block is active whenever the donor is humanoid,
-        // which would turn animals into humanoids as a side effect of an
-        // unrelated injection. Only a complete saved sample with an active
-        // Species block, or an explicit Species block injector, may do that.
+        // the donor's Species block always reflects its current form, which
+        // would change the target's body as a side effect of an unrelated
+        // injection. Only a complete saved sample (whose Species block records
+        // the donor's form) or an explicit Species block injector may do that.
         comp.TransferSpecies = transferSpecies;
 
         Dirty(injector, comp);

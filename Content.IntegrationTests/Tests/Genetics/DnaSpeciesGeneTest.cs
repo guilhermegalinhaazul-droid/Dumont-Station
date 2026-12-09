@@ -7,10 +7,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Content.Server.Genetics.System;
+using Content.Server.Medical.Components;
 using Content.Server.Power.Components;
 using Content.Shared.DoAfter;
 using Content.Shared.Genetics;
 using Content.Shared.Genetics.Systems;
+using Robust.Shared.Containers;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Timing;
 
@@ -388,6 +390,124 @@ public sealed class DnaSpeciesGeneTest
                 "an inactive Species block must demote the humanoid to its animal form");
             Assert.That(entMan.GetComponent<MetaDataComponent>(demotedHuman).EntityPaused, Is.True,
                 "the demoted humanoid form must be stored paused");
+        });
+
+        await pair.CleanReturnAsync();
+    }
+
+    [Test]
+    public async Task WholeSampleDemotesHumanoidToAnimalBothPaths()
+    {
+        await using var pair = await PoolManager.GetServerClient(new PoolSettings { Connected = true });
+        var server = pair.Server;
+        var entMan = server.EntMan;
+        var dna = server.System<DnaModifierSystem>();
+        var dnaClient = server.System<DnaClientSystem>();
+        var doAfter = server.System<SharedDoAfterSystem>();
+        var containers = server.System<SharedContainerSystem>();
+        var map = await pair.CreateTestMap();
+
+        EntityUid console = default;
+        EntityUid monkeyDonor = default;
+        EntityUid injectorTarget = default;
+        EntityUid scanner = default;
+        EntityUid subjectTarget = default;
+        var monkeysBeforeSubject = 0;
+
+        void StartInjection(EntityUid injector, EntityUid user, EntityUid target)
+        {
+            var ev = new DnaInjectorDoAfterEvent();
+            var args = new DoAfterArgs(entMan, user, TimeSpan.Zero, ev, injector, target: target, used: injector)
+            {
+                DistanceThreshold = null
+            };
+            Assert.That(doAfter.TryStartDoAfter(args), Is.True, "the injection do-after should start");
+        }
+
+        static int CountPrototype(IEntityManager entityManager, string prototypeId)
+        {
+            var count = 0;
+            var query = entityManager.EntityQueryEnumerator<MetaDataComponent>();
+            while (query.MoveNext(out _, out var meta))
+            {
+                if (meta.EntityPrototype?.ID == prototypeId)
+                    count++;
+            }
+
+            return count;
+        }
+
+        await server.WaitAssertion(() =>
+        {
+            monkeyDonor = entMan.Spawn("MobMonkey", map.MapCoords.Offset(new Vector2(-3f, 0f)));
+            var monkeyProfile = dna.CreateGeneticSample(monkeyDonor);
+            Assert.That(monkeyProfile?.Info, Is.Not.Null);
+            var species = monkeyProfile!.Info!.Single(g =>
+                g.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene);
+            Assert.That(species.Active, Is.False, "the monkey donor's Species block is inactive");
+
+            console = entMan.Spawn("DnaModifierConsole", map.MapCoords);
+            var consoleComp = entMan.GetComponent<DnaModifierConsoleComponent>(console);
+            var client = entMan.GetComponent<DnaClientComponent>(console);
+            consoleComp.GeneticScanner = monkeyDonor;
+            consoleComp.LastInjectorTime = server.ResolveDependency<IGameTiming>().CurTime - consoleComp.InjectorCooldown;
+            entMan.GetComponent<ApcPowerReceiverComponent>(console).Powered = true;
+            Assert.That(dnaClient.TryAddToBuffer((console, client), 1, monkeyProfile), Is.True);
+
+            // The "Injector" button must carry the animal form as well.
+            entMan.EventBus.RaiseLocalEvent(console,
+                new DnaModifierConsoleInjectorEvent(entMan.GetNetEntity(console), 1));
+
+            var query = entMan.EntityQueryEnumerator<DnaModifierInjectorComponent>();
+            EntityUid injector = default;
+            var injectorCount = 0;
+            while (query.MoveNext(out var uid, out var injectorComp))
+            {
+                injector = uid;
+                injectorCount++;
+                Assert.That(injectorComp.TransferSpecies, Is.True,
+                    "a whole animal sample must be allowed to transfer the Species block");
+            }
+
+            Assert.That(injectorCount, Is.EqualTo(1));
+            injectorTarget = entMan.Spawn("MobOni", map.MapCoords.Offset(new Vector2(2f, 0f)));
+            StartInjection(injector, monkeyDonor, injectorTarget);
+        });
+
+        await server.WaitRunTicks(5);
+
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(entMan.GetComponent<MetaDataComponent>(injectorTarget).EntityPaused, Is.True,
+                "the injector item must demote the Oni");
+            Assert.That(CountPrototype(entMan, "MobMonkeyOni"), Is.EqualTo(1),
+                "the Oni must become its primitive form through the injector item");
+
+            // The "inject into subject" button uses the same whole sample.
+            var consoleComp = entMan.GetComponent<DnaModifierConsoleComponent>(console);
+            scanner = entMan.Spawn("MedicalScanner", map.MapCoords.Offset(new Vector2(1f, 0f)));
+            consoleComp.GeneticScanner = scanner;
+            consoleComp.LastSubjectInjectTime = server.ResolveDependency<IGameTiming>().CurTime - consoleComp.SubjectInjectCooldown;
+            entMan.GetComponent<ApcPowerReceiverComponent>(console).Powered = true;
+
+            subjectTarget = entMan.Spawn("MobOni", map.MapCoords.Offset(new Vector2(3f, 0f)));
+            var scannerComp = entMan.GetComponent<MedicalScannerComponent>(scanner);
+            Assert.That(containers.Insert(subjectTarget, scannerComp.BodyContainer), Is.True,
+                "the test subject must be placed inside the scanner");
+
+            monkeysBeforeSubject = CountPrototype(entMan, "MobMonkeyOni");
+            entMan.EventBus.RaiseLocalEvent(console,
+                new DnaModifierConsoleSubjectInjectEvent(entMan.GetNetEntity(console), 1));
+        });
+
+        await server.WaitRunTicks(5);
+
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(entMan.GetComponent<MetaDataComponent>(subjectTarget).EntityPaused, Is.True,
+                "the subject button must demote the Oni");
+            Assert.That(CountPrototype(entMan, "MobMonkeyOni"), Is.EqualTo(monkeysBeforeSubject + 1),
+                "the Oni must become its primitive form through the subject button");
         });
 
         await pair.CleanReturnAsync();

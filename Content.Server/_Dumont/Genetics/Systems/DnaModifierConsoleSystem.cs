@@ -648,13 +648,13 @@ namespace Content.Server.Genetics.System
                 return;
 
             // A saved buffer is a whole genetic profile, not a single block.
-            // When the donor is a humanoid its Species block is active, and
-            // injecting that complete sample into an animal is an explicit
-            // request to promote the animal to its humanoid form. Ordinary
-            // block injectors keep the flag disabled, so a common gene still
-            // cannot humanize animals as a side effect.
+            // Its Species block records the donor's form: active for a
+            // humanoid, inactive for an animal. Transfer it in both directions
+            // so injecting a complete sample can promote an animal or demote a
+            // humanoid. Ordinary block injectors keep the flag disabled, so a
+            // common gene still cannot change a body's form as a side effect.
             var transferSpecies = data.Info?.Any(g =>
-                g.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene && g.Active) == true;
+                g.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene) == true;
 
             _dnaModifier.OnFillingInjector(_entManager.SpawnEntity(Injector, Transform(clientEntity).Coordinates),
                 data.Identifier, data.Info, transferSpecies: transferSpecies);
@@ -745,16 +745,10 @@ namespace Content.Server.Genetics.System
             if (sample.Identifier == null && sample.Info is not { Count: > 0 })
                 return;
 
-            // A whole saved sample may carry an active Species block. That is an
-            // explicit request to promote an animal to its humanoid form, so it
-            // must be kept. Inactive Species blocks come from animal donors and
-            // are dropped: they only describe the donor being an animal and must
-            // not demote a humanoid as a side effect.
-            if (sample.Info is { } incomingGenes)
-            {
-                incomingGenes.RemoveAll(g =>
-                    g.EnzymesPrototypeId == StructuralEnzymesIndexerSystem.SpeciesGene && !g.Active);
-            }
+            // A whole sample describes the donor's complete form, including
+            // whether it is the upper (humanoid) or lowest (animal) form. Keep
+            // the Species block so the sample can both promote an animal and
+            // demote a humanoid, instead of only ever moving one way.
 
             _dnaModifier.ChangeDna(subject, sample);
             console.LastSubjectInjectTime = _timing.CurTime;
