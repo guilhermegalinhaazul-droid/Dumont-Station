@@ -367,8 +367,6 @@
     minHungerThreshold: Peckish
   - type: Spider
   - type: IgnoreSpiderWeb
-  actions:
-  - ActionSpiderWeb
 - type: structuralEnzymes
   id: MutationMedieval
   name: Medieval
